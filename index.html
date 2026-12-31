@@ -21,7 +21,7 @@
   button:hover { border-color:#3a3d44; }
   button:active { transform:scale(.97); }
   button.active { border-color:var(--accent); color:var(--accent); background:rgba(250,80,15,.07); }
-  .counts { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:16px; }
+  .counts { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-bottom:16px; }
   .count { background:linear-gradient(180deg, #17181d, var(--card)); border:1px solid var(--line);
            border-radius:12px; padding:12px 6px; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.25); }
   .count b { display:block; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
@@ -53,6 +53,7 @@
 <div class="counts">
   <div class="count c-closed"><b id="n-closed">–</b><span>Closed</span></div>
   <div class="count c-open"><b id="n-open">–</b><span>Open</span></div>
+  <div class="count c-engines"><b id="n-engines">–</b><span>Engines</span></div>
   <div class="count c-papers"><b id="n-papers">–</b><span>Papers</span></div>
   <div class="count c-news"><b id="n-news">–</b><span>News</span></div>
 </div>
@@ -63,7 +64,7 @@
 <script>
 // ---- AI Radar: client-only tracker. All sources are public, CORS-friendly APIs. ----
 const HN_QUERIES = ["LLM", "AI model", "open weights"];
-const GH_REPOS = ["ggml-org/llama.cpp", "jundot/omlx", "Blaizzy/mlx-vlm", "vllm-project/vllm", "mlx-community"];
+const GH_REPOS = ["ggml-org/llama.cpp", "jundot/omlx", "Blaizzy/mlx-vlm", "vllm-project/vllm"];
 const HF_AUTHORS = ["mlx-community", "mistralai", "Qwen", "deepseek-ai", "meta-llama", "google-gemma"];
 const FINETUNE_TAG = /^base_model:(finetune|adapter)/i;   // HF's own tag on fine-tunes/LoRAs
 const BASE_NAME = /\b(base|pretrain)\b/i;                  // explicit base/pretrained releases
@@ -72,6 +73,7 @@ const CHAT_DEFAULT = ["deepseek-ai"];                     // orgs whose flagship
 const CLOSED_LABS = /\b(openai|anthropic|claude|gemini|google deepmind|xai|grok|copilot)\b/i;
 const OPEN_HINTS = /\b(open[- ]?weight|open[- ]?source|mit license|apache|weights|llama|mistral|qwen|deepseek|glm)\b/i;
 const BIG_HINTS = /\b(release|launch|announc|benchmark|sota|state.of.the.art|frontier|beats|outperform)\b/i;
+const ENGINE_HINTS = /\b(llama\.?cpp|llama-?cpp|llm\.c|ollama|vllm|sglang|omlx|mlx(-vlm)?|llamafile|gguf|ggml|exllamav?2?|koboldcpp|whisper\.cpp|tensorrt|mlc-?llm)\b/i;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ago = t => { const s = (Date.now()-t)/1e3;
@@ -83,6 +85,7 @@ function score(it) {
   s += BIG_HINTS.test(it.title) ? 25 : 0;
   s += it.category === "papers" ? 10 : 0;
   s += it.category === "open" ? 8 : 0;
+  s += it.category === "engines" ? 6 : 0;
   s += it.source === "hf" ? 5 : 0;
   s += /release|v?\d+\.\d+/.test(it.title) ? 10 : 0;
   s += Math.max(0, 20 - (Date.now() - it.time) / 36e5); // recency
@@ -91,7 +94,9 @@ function score(it) {
 
 function categorize(title, source) {
   if (source === "papers") return "papers";
-  if (source === "github" || source === "hf") return "open";
+  if (source === "github") return "engines";
+  if (source === "hf") return "open";
+  if (ENGINE_HINTS.test(title)) return "engines"; // engine stories outrank generic open hints
   if (OPEN_HINTS.test(title) && !CLOSED_LABS.test(title)) return "open";
   if (CLOSED_LABS.test(title) && !OPEN_HINTS.test(title)) return "closed";
   return "news";
@@ -186,13 +191,15 @@ const DEMO = [
   { title:"DeepSeek V4: million-token context, MIT license", time:Date.now()-9*36e5, points:900, source:"hn" },
   { title:"Block diffusion beats AR decode at equal quality", time:Date.now()-14*36e5, points:120, source:"papers" },
   { title:"omlx v0.9.0: continuous batching improvements", time:Date.now()-2*36e5, points:0, source:"github" },
+  { title:"llama.cpp v1.2 release: new MLX backend for Apple Silicon", time:Date.now()-1*36e5, points:310, source:"hn" },
+  { title:"mlx-community/Llama-3.3-70B-Instruct-4bit", time:Date.now()-30*6e4, points:42, source:"hf" },
 ];
 
-const TABS = [["top","Top"],["news","News"],["open","Open"],["closed","Closed"],["papers","Papers"]];
+const TABS = [["top","Top"],["news","News"],["open","Open"],["engines","Engines"],["closed","Closed"],["papers","Papers"]];
 let state = { tab: "top", items: [], demo: false };
 
 function render() {
-  const cats = { closed:0, open:0, papers:0, news:0 };
+  const cats = { closed:0, open:0, engines:0, papers:0, news:0 };
   for (const it of state.items) cats[it.category]++;
   for (const [k, v] of Object.entries(cats))
     document.getElementById("n-" + k).textContent = v;
