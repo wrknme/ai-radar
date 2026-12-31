@@ -70,8 +70,11 @@ const FINETUNE_TAG = /^base_model:(finetune|adapter)/i;   // HF's own tag on fin
 const BASE_NAME = /\b(base|pretrain)\b/i;                  // explicit base/pretrained releases
 const CHAT_NAME = /(instruct|chat|-it\b)/i;                // instruct/chat-tuned naming
 const CHAT_DEFAULT = ["deepseek-ai"];                     // orgs whose flagships are chat by default
-const CLOSED_LABS = /\b(openai|anthropic|claude|gemini|google deepmind|xai|grok|copilot)\b/i;
+const CLOSED_LABS = /\b(openai|anthropic|claude|gemini|gpt|chatgpt|google deepmind|xai|grok|copilot)\b/i;
 const OPEN_HINTS = /\b(open[- ]?weight|open[- ]?source|mit license|apache|weights|llama|mistral|qwen|deepseek|glm)\b/i;
+const NOT_A_RELEASE = /\b(ban|bans|banned|regulat\w*|policy|protect|capture|governance|debate|risk|why|how|which|should|must|wants?|argues?|show hn|benchmark|invitation|essay|opinion|economics|history|future|landscape|era|philosophy|movement|guide|explainer|primer|overview|analysis|understanding)\b/i; // discourse, not releases
+const MODEL_RELEASE = /\b(release[sd]?|launch|announc\w*|model|weights|checkpoint|parameters|llm|deepseek|qwen|llama|mistral|glm|gemma)\b|\d+\s?[bmx]\b/i;
+const VERSIONED = /(\d+\.\d+|\b\d+[bmx]\b|\b\d+\s?(mini|nano|small|pro|max)\b)/i; // versioned names: 2.0, 35B, 2 Mini, 4.3 (boundary-free decimal: "Dory2.0")
 const BIG_HINTS = /\b(release|launch|announc|benchmark|sota|state.of.the.art|frontier|beats|outperform)\b/i;
 const ENGINE_HINTS = /\b(llama\.?cpp|llama-?cpp|llm\.c|ollama|vllm|sglang|omlx|mlx(-vlm)?|llamafile|gguf|ggml|exllamav?2?|koboldcpp|whisper\.cpp|tensorrt|mlc-?llm)\b/i;
 
@@ -92,13 +95,16 @@ function score(it) {
   return Math.round(s);
 }
 
-function categorize(title, source) {
+function categorize(title, source, origin) {
   if (source === "papers") return "papers";
   if (source === "github") return "engines";
   if (source === "hf") return "open";
   if (ENGINE_HINTS.test(title)) return "engines"; // engine stories outrank generic open hints
-  if (OPEN_HINTS.test(title) && !CLOSED_LABS.test(title)) return "open";
+  if (NOT_A_RELEASE.test(title)) return "news";  // discourse/op-eds never count as releases
   if (CLOSED_LABS.test(title) && !OPEN_HINTS.test(title)) return "closed";
+  if (OPEN_HINTS.test(title) && MODEL_RELEASE.test(title)) return "open";
+  if (VERSIONED.test(title)) return "open";      // unknown families with version/size markers
+  if (source === "hn" && origin === "open weights" && title.split(/\s+/).length <= 3) return "open"; // short bare-name titles surfaced by the open-weights search
   return "news";
 }
 
@@ -134,7 +140,7 @@ async function fetchHN(errors) {
       for (const h of d.hits) {
         if (!h.title || !h.created_at_i) continue;
         out.push({ title: h.title, url: h.url || "https://news.ycombinator.com/item?id=" + h.objectID,
-                   time: h.created_at_i * 1e3, points: h.points || 0, source: "hn" });
+                   time: h.created_at_i * 1e3, points: h.points || 0, source: "hn", origin: q });
       }
     } catch (e) { errors.push("Hacker News unavailable"); }
   }
@@ -234,7 +240,7 @@ async function load() {
   document.getElementById("errors").textContent = "";
   let raw = state.demo ? DEMO.slice() :
     (await Promise.all([fetchHN(errors), fetchPapers(errors), fetchReleases(errors), fetchModels(errors)])).flat();
-  raw = raw.map(it => ({ ...it, category: categorize(it.title, it.source), sources: 1 }))
+  raw = raw.map(it => ({ ...it, category: categorize(it.title, it.source, it.origin), sources: 1 }))
            .filter(it => Date.now() - it.time < 7 * 864e5);
   const seen = new Set();
   state.items = dedupe(raw).filter(it => { const k = it.title.slice(0, 60); if (seen.has(k)) return false; seen.add(k); return true; })
