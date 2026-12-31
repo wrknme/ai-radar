@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>AI Radar</title>
+<style>
+  :root { --bg:#0b0c0e; --card:#141519; --line:#26282e; --text:#ededf0; --dim:#878b92; --accent:#fa500f; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(1100px 480px at 50% -12%, rgba(250,80,15,.08), transparent 60%), var(--bg);
+         color:var(--text); font:13.5px/1.55 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+         padding:env(safe-area-inset-top) 16px 32px; max-width:720px; margin:0 auto;
+         -webkit-font-smoothing:antialiased; }
+  h1 { font-size:19px; margin:24px 0 4px; letter-spacing:.22em; text-transform:uppercase; font-weight:600; }
+  .sub { color:var(--dim); font-size:11.5px; margin-bottom:16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:8px;
+           padding:6px 12px; font:inherit; font-size:11.5px; cursor:pointer;
+           transition:border-color .15s ease, color .15s ease, background .15s ease; }
+  button:hover { border-color:#3a3d44; }
+  button:active { transform:scale(.97); }
+  button.active { border-color:var(--accent); color:var(--accent); background:rgba(250,80,15,.07); }
+  .counts { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:16px; }
+  .count { background:linear-gradient(180deg, #17181d, var(--card)); border:1px solid var(--line);
+           border-radius:12px; padding:12px 6px; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.25); }
+  .count b { display:block; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .count span { font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.1em; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:12px;
+          padding:13px 15px; margin-bottom:10px; text-decoration:none; color:var(--text); display:block;
+          box-shadow:0 1px 3px rgba(0,0,0,.2); transition:border-color .15s ease, transform .15s ease; }
+  .item:hover { border-color:#3a3d44; transform:translateY(-1px); }
+  .item .top { display:flex; gap:8px; align-items:center; margin-bottom:5px; flex-wrap:wrap; }
+  .tag { font-size:10px; font-weight:600; padding:2px 8px; border-radius:5px; text-transform:uppercase;
+         letter-spacing:.08em; color:var(--dim); border:1px solid var(--line); background:transparent; }
+  .age { color:var(--dim); font-size:11.5px; }
+  .score { margin-left:auto; font-size:11.5px; color:var(--dim); }
+  .title { font-size:14px; line-height:1.5; }
+  .meta { color:var(--dim); font-size:11.5px; margin-top:5px; }
+  .err { color:var(--dim); font-size:11.5px; margin-top:12px; text-align:center; }
+  h2 { font-size:11px; margin:20px 0 10px; color:var(--dim); text-transform:uppercase; letter-spacing:.12em;
+       display:flex; align-items:center; gap:10px; font-weight:600; }
+  h2::after { content:""; flex:1; height:1px; background:var(--line); }
+</style>
+</head>
+<body>
+<h1>AI Radar</h1>
+<div class="sub">
+  <span id="updated">loading…</span>
+  <button id="refresh">Refresh</button>
+  <button id="demo">Demo data</button>
+</div>
+<div class="counts">
+  <div class="count c-closed"><b id="n-closed">–</b><span>Closed</span></div>
+  <div class="count c-open"><b id="n-open">–</b><span>Open</span></div>
+  <div class="count c-papers"><b id="n-papers">–</b><span>Papers</span></div>
+  <div class="count c-news"><b id="n-news">–</b><span>News</span></div>
+</div>
+<div id="tabs" style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap"></div>
+<div id="list"></div>
+<div class="err" id="errors"></div>
+
+<script>
+// ---- AI Radar: client-only tracker. All sources are public, CORS-friendly APIs. ----
+const HN_QUERIES = ["LLM", "AI model", "open weights"];
+const GH_REPOS = ["ggml-org/llama.cpp", "jundot/omlx", "Blaizzy/mlx-vlm", "vllm-project/vllm", "mlx-community"];
+const CLOSED_LABS = /\b(openai|anthropic|claude|gemini|google deepmind|xai|grok|copilot)\b/i;
+const OPEN_HINTS = /\b(open[- ]?weight|open[- ]?source|mit license|apache|weights|llama|mistral|qwen|deepseek|glm)\b/i;
+const BIG_HINTS = /\b(release|launch|announc|benchmark|sota|state.of.the.art|frontier|beats|outperform)\b/i;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ago = t => { const s = (Date.now()-t)/1e3;
+  return s<3600 ? Math.max(1,Math.round(s/60))+"m" : s<86400 ? Math.round(s/3600)+"h" : Math.round(s/86400)+"d"; };
+
+function score(it) {
+  let s = 0;
+  if (it.points) s += Math.min(30, it.points / 4);
+  s += BIG_HINTS.test(it.title) ? 25 : 0;
+  s += it.category === "papers" ? 10 : 0;
+  s += it.category === "open" ? 8 : 0;
+  s += /release|v?\d+\.\d+/.test(it.title) ? 10 : 0;
+  s += Math.max(0, 20 - (Date.now() - it.time) / 36e5); // recency
+  return Math.round(s);
+}
+
+function categorize(title, source) {
+  if (source === "papers") return "papers";
+  if (source === "github") return "open";
+  if (OPEN_HINTS.test(title) && !CLOSED_LABS.test(title)) return "open";
+  if (CLOSED_LABS.test(title) && !OPEN_HINTS.test(title)) return "closed";
+  return "news";
+}
+
+// Cluster near-duplicate titles (token Jaccard >= 0.6).
+function dedupe(items) {
+  const toks = t => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2));
+  const clusters = [];
+  for (const it of items) {
+    const a = toks(it.title); let hit = null;
+    for (const cl of clusters) {
+      const inter = [...a].filter(w => toks(cl[0].title).has(w)).length;
+      if (inter / Math.max(1, Math.min(a.size, toks(cl[0].title).size)) >= 0.6) { hit = cl; break; }
+    }
+    if (hit) { hit[0].sources = Math.max(hit[0].sources || 1, (hit[0].sources || 1) + 1);
+               hit[0].score += 5; hit.push(it); }
+    else clusters.push([it]);
+  }
+  return clusters.map(cl => ({ ...cl[0], cluster: cl.length }));
+}
+
+async function j(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url.split("/")[2] + " " + r.status);
+  return r.json();
+}
+
+async function fetchHN(errors) {
+  const out = [];
+  for (const q of HN_QUERIES) {
+    try {
+      const d = await j("https://hn.algolia.com/api/v1/search_by_date?query=" +
+        encodeURIComponent(q) + "&tags=story&hitsPerPage=25");
+      for (const h of d.hits) {
+        if (!h.title || !h.created_at_i) continue;
+        out.push({ title: h.title, url: h.url || "https://news.ycombinator.com/item?id=" + h.objectID,
+                   time: h.created_at_i * 1e3, points: h.points || 0, source: "hn" });
+      }
+    } catch (e) { errors.push("Hacker News unavailable"); }
+  }
+  return out;
+}
+
+async function fetchPapers(errors) {
+  try {
+    const d = await j("https://huggingface.co/api/daily_papers");
+    return d.slice(0, 20).map(p => ({
+      title: p.paper.title || (p.paper && p.paper.title), url: "https://huggingface.co/papers/" + p.paper.id,
+      time: new Date(p.publishedAt).getTime(), points: p.paper.upvotes || 0, source: "papers" }));
+  } catch (e) { errors.push("HF Papers unavailable"); return []; }
+}
+
+async function fetchReleases(errors) {
+  const out = [];
+  for (const repo of GH_REPOS) {
+    try {
+      const d = await j("https://api.github.com/repos/" + repo + "/releases?per_page=3");
+      for (const r of d) out.push({ title: r.name || r.tag_name, repo,
+        url: r.html_url, time: new Date(r.published_at).getTime(), points: 0, source: "github" });
+    } catch (e) { errors.push("GitHub rate-limited (releases)"); }
+  }
+  return out;
+}
+
+const DEMO = [
+  { title:"Mistral 5 Flash open weights released", time:Date.now()-4*36e5, points:640, source:"hn" },
+  { title:"Mistral 5 Flash weights are out", time:Date.now()-3*36e5, points:210, source:"hn" },
+  { title:"GPT-6.3 Astra tops LMArena at 1551", time:Date.now()-7*36e5, points:480, source:"hn" },
+  { title:"DeepSeek V4: million-token context, MIT license", time:Date.now()-9*36e5, points:900, source:"hn" },
+  { title:"Block diffusion beats AR decode at equal quality", time:Date.now()-14*36e5, points:120, source:"papers" },
+  { title:"omlx v0.9.0: continuous batching improvements", time:Date.now()-2*36e5, points:0, source:"github" },
+];
+
+const TABS = [["top","Top"],["news","News"],["open","Open"],["closed","Closed"],["papers","Papers"]];
+let state = { tab: "top", items: [], demo: false };
+
+function render() {
+  const cats = { closed:0, open:0, papers:0, news:0 };
+  for (const it of state.items) cats[it.category]++;
+  for (const [k, v] of Object.entries(cats))
+    document.getElementById("n-" + k).textContent = v;
+  document.getElementById("updated").textContent =
+    (state.demo ? "demo data · " : "updated " + new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}) + " · ");
+
+  document.getElementById("tabs").innerHTML = TABS.map(([id, label]) =>
+    '<button class="' + (state.tab === id ? "active" : "") + '" onclick="setTab(\'' + id + '\')">' + label + "</button>").join("");
+
+  const items = state.tab === "top"
+    ? [...state.items].sort((a, b) => b.score - a.score).slice(0, 3)
+    : state.items.filter(i => i.category === state.tab).sort((a, b) => b.time - a.time).slice(0, 30);
+
+  document.getElementById("list").innerHTML =
+    (state.tab === "top" ? "<h2>Top 3 that matter</h2>" : "") +
+    items.map(it =>
+      '<a class="item" href="' + esc(it.url) + '" target="_blank" rel="noopener">' +
+      '<div class="top"><span class="tag t-' + it.category + '">' + it.category + '</span>' +
+      '<span class="age">' + ago(it.time) + '</span>' +
+      (it.cluster > 1 ? '<span class="age">' + it.cluster + ' sources</span>' : "") +
+      '<span class="score">score ' + it.score + "</span></div>" +
+      '<div class="title">' + esc(it.title) + "</div>" +
+      '<div class="meta">' + (it.repo ? esc(it.repo) : it.source === "papers" ? "HF Papers" : "Hacker News") +
+      (it.points ? " · " + it.points + " pts" : "") + "</div></a>").join("") ||
+      '<div class="err">Nothing here right now. Silence is the feature.</div>';
+}
+
+function setTab(t) { state.tab = t; render(); }
+
+async function load() {
+  const errors = [];
+  document.getElementById("errors").textContent = "";
+  let raw = state.demo ? DEMO.slice() :
+    (await Promise.all([fetchHN(errors), fetchPapers(errors), fetchReleases(errors)])).flat();
+  raw = raw.map(it => ({ ...it, category: categorize(it.title, it.source), sources: 1 }))
+           .filter(it => Date.now() - it.time < 7 * 864e5);
+  const seen = new Set();
+  state.items = dedupe(raw).filter(it => { const k = it.title.slice(0, 60); if (seen.has(k)) return false; seen.add(k); return true; })
+                           .map(it => ({ ...it, score: score(it) }));
+  render();
+  if (errors.length) {
+    const uniq = [...new Set(errors)];
+    document.getElementById("errors").textContent =
+      uniq.join(" · ") + (state.demo ? "" : " — switch to demo data to see the layout");
+  }
+}
+
+document.getElementById("refresh").onclick = () => { state.demo = false; load(); };
+document.getElementById("demo").onclick = () => { state.demo = !state.demo; load(); };
+load();
+</script>
+</body>
+</html>
