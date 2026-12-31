@@ -65,6 +65,10 @@
 const HN_QUERIES = ["LLM", "AI model", "open weights"];
 const GH_REPOS = ["ggml-org/llama.cpp", "jundot/omlx", "Blaizzy/mlx-vlm", "vllm-project/vllm", "mlx-community"];
 const HF_AUTHORS = ["mlx-community", "mistralai", "Qwen", "deepseek-ai", "meta-llama", "google-gemma"];
+const FINETUNE_TAG = /^base_model:(finetune|adapter)/i;   // HF's own tag on fine-tunes/LoRAs
+const BASE_NAME = /\b(base|pretrain)\b/i;                  // explicit base/pretrained releases
+const CHAT_NAME = /(instruct|chat|-it\b)/i;                // instruct/chat-tuned naming
+const CHAT_DEFAULT = ["deepseek-ai"];                     // orgs whose flagships are chat by default
 const CLOSED_LABS = /\b(openai|anthropic|claude|gemini|google deepmind|xai|grok|copilot)\b/i;
 const OPEN_HINTS = /\b(open[- ]?weight|open[- ]?source|mit license|apache|weights|llama|mistral|qwen|deepseek|glm)\b/i;
 const BIG_HINTS = /\b(release|launch|announc|benchmark|sota|state.of.the.art|frontier|beats|outperform)\b/i;
@@ -153,14 +157,20 @@ async function fetchReleases(errors) {
   return out;
 }
 
+function isChatModel(m) {
+  if ((m.tags || []).some(t => FINETUNE_TAG.test(t))) return false; // fine-tunes / adapters out
+  if (BASE_NAME.test(m.id)) return false;                          // actual base models out
+  return CHAT_NAME.test(m.id) || CHAT_DEFAULT.includes(m.id.split("/")[0]);
+}
+
 async function fetchModels(errors) {
   const out = [];
   for (const author of HF_AUTHORS) {
     try {
       const d = await j("https://huggingface.co/api/models?author=" + encodeURIComponent(author) +
-                        "&sort=createdAt&direction=-1&limit=8");
+                        "&sort=createdAt&direction=-1&limit=12");
       for (const m of d) {
-        if (!m.id || !m.createdAt) continue;
+        if (!m.id || !m.createdAt || !isChatModel(m)) continue;
         out.push({ title: m.id, url: "https://huggingface.co/" + m.id,
                    time: new Date(m.createdAt).getTime(), points: m.likes || 0, source: "hf" });
       }
